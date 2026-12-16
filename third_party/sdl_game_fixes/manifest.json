@@ -1,0 +1,7 @@
+{
+  "upstream": "SDL 3.4.20",
+  "private_runtime_patch": true,
+  "upstream_file_sha256": "1f8e250844c2527730a518af400f82d6bb9193fad8ca6e65e03550fbd298e52c",
+  "patched_file_sha256": "c079949ce58d3597197f84502dc970ac57548783c745ba41c23e2b7bc1374e4a",
+  "upstream_sources_unchanged": true
+}

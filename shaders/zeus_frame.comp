@@ -1,0 +1,65 @@
+// license:BSD-3-Clause
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) buffer Output {uint pixels[];};
+layout(push_constant) uniform Count {uint count;};
+#include "zeus_sampling.glsl"
+int round_coordinate(float value){
+ if(value>=2147483648.0)return 2147483647;
+ precise float integral=floor(value);
+ if(integral< -2147483648.0)return (-2147483647-1);
+ return int(integral)+(value-integral>0.5?1:0);
+}
+void main(){
+ uint y=gl_GlobalInvocationID.x,width=data[0],height=data[1];if(y>=height)return;
+ uint depth_offset=width*height,row=y*width;
+ for(uint x=0;x<width;x++){pixels[row+x]=data[data[5]+row+x];pixels[depth_offset+row+x]=data[data[6]+row+x];}
+ uint table=data[2]+y*2,first=data[table],jobs=data[table+1];
+ for(uint i=0;i<jobs;i++){
+  uint job=first+i*16,left=data[job],right=data[job+1];
+  if(data[job+11]==1){
+   for(uint x=left;x<right;x++){
+    if((data[job+14]&1)!=0)pixels[row+x]=data[job+12];
+    if((data[job+14]&2)!=0)pixels[depth_offset+row+x]=data[job+13];
+   }
+   continue;
+  }
+  uint material=data[job+2];int curz=int(data[job+3]),dz=int(data[job+4]);
+  precise float upz=uintBitsToFloat(data[job+5]),vpz=uintBitsToFloat(data[job+6]),ooz=uintBitsToFloat(data[job+7]);
+  precise float du=uintBitsToFloat(data[job+8]),dv=uintBitsToFloat(data[job+9]),dq=uintBitsToFloat(data[job+10]);
+  if(data[job+11]==2){
+   uint t=data[job+15];precise float fy=float(y+data[job+14])+0.5;
+   precise float x1=uintBitsToFloat(data[t]),y1=uintBitsToFloat(data[t+1]);
+   precise float x2=uintBitsToFloat(data[t+2]),y2=uintBitsToFloat(data[t+3]);
+   precise float edge1=x1+(fy-y1)*uintBitsToFloat(data[t+5]);
+   precise float edge2=fy<y2?x1+(fy-y1)*uintBitsToFloat(data[t+4]):x2+(fy-y2)*uintBitsToFloat(data[t+6]);
+   int a=round_coordinate(edge1),b=round_coordinate(edge2);
+   int l=max(min(a,b),int(data[t+7])),r=min(max(a,b),int(data[t+8]));
+   if(l>=r)continue;
+   left=uint(l);right=uint(r);
+   precise float fx=float(l)+0.5;
+   precise float z0=uintBitsToFloat(data[t+9])+fx*uintBitsToFloat(data[t+10])+fy*uintBitsToFloat(data[t+11]);
+   int tolerance=int(data[t+21]);curz=max(int(z0),(-2147483647-1)+tolerance)-tolerance;dz=int(uintBitsToFloat(data[t+10]));
+   upz=uintBitsToFloat(data[t+12])+fx*uintBitsToFloat(data[t+13])+fy*uintBitsToFloat(data[t+14]);
+   vpz=uintBitsToFloat(data[t+15])+fx*uintBitsToFloat(data[t+16])+fy*uintBitsToFloat(data[t+17]);
+   ooz=uintBitsToFloat(data[t+18])+fx*uintBitsToFloat(data[t+19])+fy*uintBitsToFloat(data[t+20]);
+   du=uintBitsToFloat(data[t+13]);dv=uintBitsToFloat(data[t+16]);dq=uintBitsToFloat(data[t+19]);
+  }
+  for(uint x=left;x<right;x++){
+   int z=data[material+14]!=0?int(data[material+16]):max(curz,int(data[material+15]));
+   uint address=row+x;
+   if(data[material+12]==0||z<=int(pixels[depth_offset+address])){
+    int u=0,v=0;
+    if(data[material+4]!=5){precise float inverse=1.0/ooz;precise float tu=upz*inverse,tv=vpz*inverse;u=int(tu);v=int(tv);}
+    uint color;
+    if(sample_material(material,u,v,pixels[address],color)){
+     pixels[address]=color;
+     if(data[material+13]!=0&&data[material+4]!=4)pixels[depth_offset+address]=uint(z);
+    }
+   }
+   curz+=dz;upz+=du;vpz+=dv;ooz+=dq;
+  }
+ }
+}

@@ -1,0 +1,388 @@
+// license:BSD-3-Clause
+// GPU translation of Zeus geometry equations adapted from Aaron Giles/MAME.
+// Experimental geometry stage. Not yet connected to the Windows game.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) buffer Output {uint result[];};
+layout(set=0,binding=2,std430) readonly buffer PreviousState {uint previous[];};
+layout(push_constant) uniform Count {uint output_words;};
+#ifndef ZEUS_SCENE_CACHE
+#define ZEUS_SCENE_CACHE 1
+#endif
+#if ZEUS_SCENE_CACHE
+// Production packets contain at most 256 commands. Classify each command once
+// inside one workgroup instead of reprojecting every earlier command per draw.
+shared uint scene_changes[256];
+#endif
+#define ZEUS_RAW_WORD(index) data[index]
+#include "zeus_wave_resources.glsl"
+#include "zeus_presentation_size.glsl"
+#include "zeus_float_div.glsl"
+struct Vertex {vec2 xy;vec4 p;};
+float f(uint index){return uintBitsToFloat(data[index]);}
+int s16(uint value){return int(value<<16)>>16;}
+float scale(int exponent){
+ if(exponent>=-126&&exponent<=127)return uintBitsToFloat(uint(exponent+127)<<23);
+ if(exponent>=-149&&exponent< -126)return uintBitsToFloat(1u<<uint(exponent+149));
+ return exponent< -149?0.0:uintBitsToFloat(0x7f800000u);
+}
+int rounded(float value){
+ if(value>=2147483648.0)return 2147483647;
+ precise float integral=floor(value);
+ if(integral< -2147483648.0)return (-2147483647-1);
+ return int(integral)+(value-integral>0.5?1:0);
+}
+void store_float(uint index,float value){result[index]=floatBitsToUint(value);}
+void note_bounds(float lo,float hi,uint height){
+ if((data[7]&1u)==0u||output_words<data[0]*256u+16u)return;
+ uint first=uint(clamp(floor(lo)-1.0,0.0,float(height))),last=uint(clamp(ceil(hi)+1.0,0.0,float(height)));
+ atomicMin(result[data[0]*256u],first);atomicMin(result[data[0]*256u+1u],height-last);
+}
+void setup_triangle(Vertex a,Vertex b,Vertex c,ivec4 clip,uint destination){
+ Vertex v1=a,v2=b,v3=c,temp;
+ if(v2.xy.y<v1.xy.y){temp=v1;v1=v2;v2=temp;}
+ if(v3.xy.y<v2.xy.y){temp=v2;v2=v3;v3=temp;if(v2.xy.y<v1.xy.y){temp=v1;v1=v2;v2=temp;}}
+ int ymin=max(rounded(v1.xy.y),clip.z);
+ int ymax=min(rounded(v3.xy.y),clip.w);
+ result[destination]=uint(ymin);result[destination+1]=uint(ymax);
+ result[destination+2]=uint(clip.x);result[destination+3]=uint(clip.y);
+ result[destination+4]=ymax>ymin?1u:0u;
+ precise float dx12=v2.xy.y==v1.xy.y?0.0:zeus_div(v2.xy.x-v1.xy.x,v2.xy.y-v1.xy.y);
+ precise float dx13=v3.xy.y==v1.xy.y?0.0:zeus_div(v3.xy.x-v1.xy.x,v3.xy.y-v1.xy.y);
+ precise float dx23=v3.xy.y==v2.xy.y?0.0:zeus_div(v3.xy.x-v2.xy.x,v3.xy.y-v2.xy.y);
+ store_float(destination+5,v1.xy.x);store_float(destination+6,v1.xy.y);
+ store_float(destination+7,v2.xy.x);store_float(destination+8,v2.xy.y);
+ store_float(destination+9,dx12);store_float(destination+10,dx13);store_float(destination+11,dx23);
+ precise float a00=v2.xy.y-v3.xy.y,a01=v3.xy.x-v2.xy.x,a02=v2.xy.x*v3.xy.y-v3.xy.x*v2.xy.y;
+ precise float a10=v3.xy.y-v1.xy.y,a11=v1.xy.x-v3.xy.x,a12=v3.xy.x*v1.xy.y-v1.xy.x*v3.xy.y;
+ precise float a20=v1.xy.y-v2.xy.y,a21=v2.xy.x-v1.xy.x,a22=v1.xy.x*v2.xy.y-v2.xy.x*v1.xy.y;
+ precise float determinant=a02+a12+a22;
+ for(uint p=0;p<4;p++){
+  precise float dx=0.0,dy=0.0,start=v1.p[p];
+  if(abs(determinant)>=0.00001){
+   precise float inverse=zeus_div(1.0,determinant);
+   dx=inverse*(v1.p[p]*a00+v2.p[p]*a10+v3.p[p]*a20);
+   dy=inverse*(v1.p[p]*a01+v2.p[p]*a11+v3.p[p]*a21);
+   start=inverse*(v1.p[p]*a02+v2.p[p]*a12+v3.p[p]*a22);
+  }
+  store_float(destination+12+p*3,start);store_float(destination+13+p*3,dx);store_float(destination+14+p*3,dy);
+ }
+}
+uint palette_color(uint source,uint index){
+ uint base=data[source+52];if((data[source+13]&1u)==0u)return data[base+index];
+ uint color=data[base+index*2u],format=data[base+index*2u+1u];
+ return format==1u?((color&0x7c00u)<<9)|((color&0x3e0u)<<6)|((color&0x1fu)<<3):color;
+}
+#include "zeus_floor_palette.glsl"
+bool uniform_patch(Vertex v[8],uint n,uint source){
+ uint descriptor=data[source+14];if((descriptor&0xc03u)!=1u||(descriptor&0x180u)!=0u)return false;
+ precise vec2 lo=vec2(1.0/0.0),hi=vec2(-1.0/0.0);
+ for(uint i=0;i<n;i++){
+  if(!(v[i].p.w>0.0))return false;
+  precise vec2 uv=zeus_div(v[i].p.yz,v[i].p.w)/256.0;
+  if(any(isnan(uv))||any(isinf(uv)))return false;lo=min(lo,uv);hi=max(hi,uv);
+ }
+ if(any(lessThan(lo,vec2(0.0)))||any(greaterThan(hi,vec2(65535.0))))return false;
+ ivec2 begin=ivec2(floor(lo)),end=ivec2(floor(hi))+1;
+ if(any(greaterThan(end-begin,ivec2(16))))return false;
+ uint width=32u<<((descriptor>>2)&3u),first=0,texture=data[source+51],palette=data[source+52];
+ for(int y=begin.y;y<=end.y;y++)for(int x=begin.x;x<=end.x;x++){
+  uint offset=(uint(y)/2)*(width*2)+((uint(x)/4)<<3)+((uint(y)&1)<<2)+(uint(x)&3);
+  uint texel=(wave_resource_word(source,texture+offset/4)>>((offset&3)*8))&255,color=palette_color(source,texel)&0xffffffu;
+  if(x==begin.x&&y==begin.y)first=color;else if(color!=first)return false;
+ }
+ return true;
+}
+bool additive_menu_backdrop(uint source,bool full,bool screen,float depth){
+ // Captured TRANS SELECT and attract crossfade backplanes. The descriptor
+ // high word is a texture V offset, and blend alpha changes during fades.
+ // Keep the full viewport/depth/control/format signature; VRAM may move.
+ return full&&!screen&&data[source+49]==0x4062u&&data[source+45]==0x20202u&&(data[source+14]&0xffffu)==0x5du&&abs(depth-33751.2)<1.0;
+}
+bool result_time_caption(uint source,Vertex v[8],uint n){
+ if(data[source+14]!=0x21011du||data[source+49]!=0x4062u||data[source+45]!=0u)return false;
+ precise vec2 xylo=vec2(1e9),xyhi=vec2(-1e9);uint corners=0u;
+ for(uint i=0;i<n;i++){
+  if(v[i].p.x!=0.0||v[i].p.w<=0.0)return false;
+  precise float unit=v[i].p.w*256.0,tolerance=unit*.01;
+  bool ul=abs(v[i].p.y-unit)<tolerance,ur=abs(v[i].p.y-unit*190.0)<tolerance;
+  bool vt=abs(v[i].p.z-unit*33.0)<tolerance,vb=abs(v[i].p.z-unit*59.0)<tolerance;
+  if(!(ul||ur)||!(vt||vb))return false;corners|=1u<<((ur?1u:0u)+(vb?2u:0u));xylo=min(xylo,v[i].xy);xyhi=max(xyhi,v[i].xy);
+ }
+ return corners==15u&&xyhi.x>0.0&&xylo.x<512.0&&xyhi.y>0.0&&xylo.y<400.0;
+}
+// All pieces use the complete original sprite model, including when a model
+// crosses a renderer batch boundary. Resources retain the original draw epoch.
+float model_anchor_x(uint source,float fallback){
+ uint offset=data[source+10],length=data[source+11],quad_words=data[source+12];if(length==0u)return fallback;
+ if(length>2048u||quad_words<10u||quad_words>512u||(quad_words&1u)!=0u)return 256.0;
+ precise float lo=1e9,hi=-1e9,position_scale=scale(int(data[source+15])-0x8e);uint used=0;
+ while(used<length){uint head=wave_resource_word(source,2097152u+((offset+used)&4194303u)),cmd=head>>24;bool quad=cmd==0x38u||cmd==0x2du||cmd==0xa7u||cmd==0xafu;uint size=quad?quad_words:2u;
+  if(used+size>length)return 256.0;if(cmd==0x36u&&((head>>16)&0x7fu)==0x66u)return 256.0;
+  if(quad){if(cmd!=0x38u&&cmd!=0x2du)return 256.0;
+   for(uint i=0u;i<4u;i++){uint shift=(i&1u)*16u;uint xword=wave_resource_word(source,2097152u+((offset+used+(i<2u?2u:8u))&4194303u)),yword=wave_resource_word(source,2097152u+((offset+used+(i<2u?3u:9u))&4194303u)),zword=wave_resource_word(source,2097152u+((offset+used+(i<2u?6u:7u))&4194303u));
+    precise float x=float(s16(xword>>shift))*position_scale,y=float(s16(yword>>shift))*position_scale,z=float(s16(zword>>shift))*position_scale;
+    precise float tx=x*f(source+24)+y*f(source+25)+z*f(source+26);tx+=f(source+33);precise float tz=x*f(source+30)+y*f(source+31)+z*f(source+32);tz+=f(source+35);if(tz!=0.0)return 256.0;
+    precise float px=tx*(float(1u<<data[source+20])*0.5)+f(source+18);lo=min(lo,px);hi=max(hi,px);
+   }
+  }used+=size;
+ }return lo<=hi?(lo+hi)*0.5:256.0;
+}
+void presentation(inout Vertex v[8],uint n,uint source,uint initial_scene,inout ivec4 clip,out bool hud,out uint final_scene){
+ precise float canvas_width=float(presentation_width()),canvas_height=float(presentation_height());
+ precise float legacy_width=canvas_width*0.75,side=canvas_width*0.125;
+ precise float sx=legacy_width/512.0,sy=zeus_div(canvas_height,400.0);
+ precise float ox=float(data[source+53]%512u);
+ precise float xmin=v[0].xy.x,xmax=xmin,ymin=v[0].xy.y,ymax=ymin;
+ bool screen=true,flat_depth=true;
+ for(uint i=0;i<n;i++){screen=screen&&v[i].p.x==0.0;flat_depth=flat_depth&&v[i].p.x==v[0].p.x;xmin=min(xmin,v[i].xy.x);xmax=max(xmax,v[i].xy.x);ymin=min(ymin,v[i].xy.y);ymax=max(ymax,v[i].xy.y);}
+ hud=screen;
+ bool full=flat_depth&&xmin>=-1.0&&xmin<=1.0&&xmax>=511.0&&xmax<=513.0&&ymin>=-1.0&&ymin<=1.0&&ymax>=399.0&&ymax<=401.0;
+ bool additive_backdrop=additive_menu_backdrop(source,full,screen,v[0].p.x);
+ bool backdrop=(full&&!screen&&data[source+49]==0x4000u&&data[source+45]==0u)||additive_backdrop;
+ bool sky=flat_depth&&!screen&&data[source+49]==0x4ca1u&&abs(v[0].p.x-33751.2)<1.0;
+ uint scene=initial_scene;if(backdrop&&!(additive_backdrop&&(scene&2u)!=0u))scene=1u;else if(sky&&scene!=1u&&scene!=6u)scene=2u;
+ if(result_time_caption(source,v,n)&&scene!=1u)scene=6u;
+ // The complete-field flags are layout hints. Do not carry a hint into
+ // the following field as the render target's actual scene state.
+ final_scene=scene;
+ uint ui=data[12]!=0u?data[data[12]+data[source+53]/512u]:0u;
+ // Records panels also use flat, nonzero-depth layers. Some outgoing
+ // pieces are submitted before the opaque backdrop establishes the menu.
+ uint control=data[source+49];
+ bool panel=flat_depth&&v[0].p.x>=33000.0&&v[0].p.x<33750.0&&(control==0x4000u||control==0x1000u);
+ bool menu_panel=scene==1u||(flat_depth&&(ui&1u)!=0u)||(scene==0u&&panel);
+ bool results_panel=(screen||panel)&&(scene==6u||(ui&4u)!=0u);
+ bool world_zoom=!screen&&!menu_panel&&!results_panel&&((scene&2u)!=0u||(scene==0u&&(ui&2u)!=0u));
+ if(screen){if(results_panel)scene=6u;else if(menu_panel)scene=1u;else if(scene==0u&&(ui&2u)!=0u)scene=2u;}
+ precise float center=(xmin+xmax)*0.5,model_center=screen&&scene==2u?model_anchor_x(source,center):center;
+ precise float anchor=screen&&scene==2u?(model_center<160.0?-side:model_center>352.0?side:0.0):0.0;
+ bool overlay=full&&((data[source+14]&0xc00u)==0xc00u||uniform_patch(v,n,source));
+ int page_top=int(data[source+53]/512u*presentation_height()/400u);
+ precise vec2 scale_xy=vec2(sx,sy),origin=vec2(ox*sx,float(page_top));
+ precise vec2 source_origin=vec2(0.0),destination=origin+vec2(side+anchor,0.0);
+ if(overlay){
+  scale_xy=vec2(zeus_div(canvas_width,xmax-xmin),zeus_div(canvas_height,ymax-ymin));
+  source_origin=vec2(xmin,ymin);destination=origin;
+ }else if(backdrop){
+  precise float cover=zeus_div(canvas_width,(xmax-xmin)*sx);
+  scale_xy*=cover;source_origin=vec2(xmin+xmax,ymin+ymax)*0.5;
+  destination=origin+vec2(canvas_width,canvas_height)*0.5;
+ }else if(world_zoom){
+  scale_xy*=4.0/3.0;source_origin=vec2(256.0,400.0);
+  destination=origin+vec2(canvas_width*0.5,canvas_height);
+ }
+ for(uint i=0;i<n;i++)v[i].xy=(v[i].xy-source_origin)*scale_xy+destination;
+
+ // Transform partial scissors with the same mapping as their vertices.
+ // A full native scissor still admits the whole visible viewport.
+ precise vec2 lo=(vec2(clip.x,clip.z)-source_origin)*scale_xy+destination;
+ precise vec2 hi=(vec2(clip.y,clip.w)-source_origin)*scale_xy+destination;
+ int page_bottom=page_top+int(canvas_height);
+ if(world_zoom&&!overlay&&!backdrop){
+  // Exact row edges for the 4/3 zoom avoid one-pixel bands at camera cuts.
+  int lower=max(clip.z*4-400,0)*int(canvas_height);
+  int upper=max(clip.w*4-400,0)*int(canvas_height);
+  lo.y=float(page_top+lower/1200);
+  hi.y=float(page_top+(upper+1199)/1200);
+ }
+ clip=ivec4(clip.x<=0?0:int(floor(lo.x)),clip.y>=512?int(canvas_width):int(ceil(hi.x)),
+            clip.z<=0?page_top:int(floor(lo.y)),clip.w>=400?page_bottom:int(ceil(hi.y)));
+ // The centered score and menu layout is bounded by the visible page,
+ // independently of the origin used to place its individual draws.
+ if((menu_panel||results_panel)&&!backdrop&&!overlay){
+  clip.x=max(clip.x,int(ceil(side)));clip.y=min(clip.y,int(floor(canvas_width-side)));
+ }
+ clip.x=max(clip.x,0);clip.y=min(clip.y,int(canvas_width));
+ clip.z=max(clip.z,page_top);
+ clip.w=min(min(clip.w,page_bottom),data[9]!=0u?int(data[4]):5530);
+}
+uint project_native(uint source,out Vertex clipped[8],out float facing){
+ facing=0.0;
+ uint descriptor=data[source+14];
+ precise float position_scale=scale(int(data[source+15])-0x8e);
+ precise float uv_scale=scale(int(data[source+16])-0x9d);
+ Vertex vertex[4];
+ for(uint i=0;i<4;i++){
+  uint xword=data[source+(i<2?2:8)],yword=data[source+(i<2?3:9)],zword=data[source+(i<2?6:7)];
+  uint shift=(i&1)*16;
+  precise float x=float(s16(xword>>shift))*position_scale;
+  precise float y=float(s16(yword>>shift))*position_scale;
+  precise float z=float(s16(zword>>shift))*position_scale;
+  precise float tx=x*f(source+24)+y*f(source+25)+z*f(source+26);
+  precise float ty=x*f(source+27)+y*f(source+28)+z*f(source+29);
+  precise float tz=x*f(source+30)+y*f(source+31)+z*f(source+32);
+  tx+=f(source+33);ty+=f(source+34);tz+=f(source+35);
+  uint u=i==0?data[source+1]&1023u:i==1?data[source+4]&1023u:i==2?(data[source+4]>>20)&1023u:(data[source+5]>>10)&1023u;
+  uint v=i==0?(data[source+1]>>16)&1023u:i==1?(data[source+4]>>10)&1023u:i==2?data[source+5]&1023u:(data[source+5]>>20)&1023u;
+  precise float tu=float(u)*uv_scale,tv=float(v)*uv_scale;
+  tv+=float(s16(descriptor>>16));tu*=256.0;tv*=256.0;
+  vertex[i].xy=vec2(tx,ty);vertex[i].p=vec4(tz,tu,tv,0.0);
+ }
+ uint count=0;precise float near_plane=f(source+17);
+ bool previous=vertex[3].p.x<near_plane;
+ for(uint i=0;i<4;i++){
+  bool current=vertex[i].p.x<near_plane;
+  if(current!=previous){
+   Vertex a=vertex[(i+3)%4],b=vertex[i];
+   precise float fraction=zeus_div(near_plane-a.p.x,b.p.x-a.p.x);
+   precise vec2 xy=a.xy+fraction*(b.xy-a.xy);
+   precise vec4 p=a.p+fraction*(b.p-a.p);
+   clipped[count].xy=xy;clipped[count++].p=p;
+  }
+  if(!current)clipped[count++]=vertex[i];previous=current;
+ }
+ if(count<3)return 0u;
+ precise float origin=f(source+18),origin_y=f(source+19),ooz_base=float(1u<<data[source+20]);
+ for(uint i=0;i<count;i++){
+  precise float z=max(clipped[i].p.x,0.0);
+  precise float denominator=z+f(source+23),ooz=zeus_div(ooz_base,denominator);
+  precise vec2 xy=clipped[i].xy*ooz;
+  precise float u=clipped[i].p.y*ooz,v=clipped[i].p.z*ooz;
+  xy.x+=origin;xy.y+=origin_y;
+  if(data[source+21]!=0)z+=f(source+22);
+  z*=4096.0;clipped[i].xy=xy;clipped[i].p=vec4(z,u,v,ooz);
+ }
+ precise float winding=0.0;
+ for(uint i=1;i+1<count&&winding==0.0;i++){
+  precise float left=(clipped[0].xy.y-clipped[i].xy.y)*(clipped[i].xy.x-clipped[i+1].xy.x);
+  precise float right=(clipped[0].xy.x-clipped[i].xy.x)*(clipped[i].xy.y-clipped[i+1].xy.y);
+  winding=left-right;
+ }
+ facing=winding;return winding<0.0?count:0u;
+}
+bool invisible_material(uint source){
+ uint mode=data[source+14]&0xffffu,alu=data[source+45];
+ bool solid=(mode&0x0c00u)==0x0c00u,embedded=!solid&&(mode&0x83u)==0x82u;
+ uint alpha=(alu&255u)==4u?256u:min(data[source+46],256u);
+ return (alu&0x02ff00u)==0x020200u&&alpha==0u&&!embedded&&(solid||(mode&3u)!=2u);
+}
+uint classify_scene(uint source,Vertex v[8],uint n){
+ if(result_time_caption(source,v,n))return 4u;
+ precise float xmin=v[0].xy.x,xmax=xmin,ymin=v[0].xy.y,ymax=ymin;bool screen=true,flat_depth=true;
+ for(uint i=0;i<n;i++){screen=screen&&v[i].p.x==0.0;flat_depth=flat_depth&&v[i].p.x==v[0].p.x;xmin=min(xmin,v[i].xy.x);xmax=max(xmax,v[i].xy.x);ymin=min(ymin,v[i].xy.y);ymax=max(ymax,v[i].xy.y);}
+ bool full=flat_depth&&xmin>=-1.0&&xmin<=1.0&&xmax>=511.0&&xmax<=513.0&&ymin>=-1.0&&ymin<=1.0&&ymax>=399.0&&ymax<=401.0;
+ if(full&&!screen&&data[source+49]==0x4000u&&data[source+45]==0u)return 1u;
+ if(additive_menu_backdrop(source,full,screen,v[0].p.x))return 3u;
+ if(flat_depth&&!screen&&data[source+49]==0x4ca1u&&abs(v[0].p.x-33751.2)<1.0)return 2u;
+ return 0u;
+}
+uint classify_command(uint source){
+ if(data[source+56]==1u||data[source+20]>30u||invisible_material(source))return 0u;
+ uint control=data[source+49],alu=data[source+45];
+ bool result_candidate=control==0x4062u&&alu==0u&&data[source+14]==0x21011du;
+ if(!result_candidate){
+  if(control!=0x4000u&&control!=0x4062u&&control!=0x4ca1u)return 0u;
+  if(control==0x4000u&&alu!=0u)return 0u;
+  if(control==0x4062u&&(alu!=0x20202u||(data[source+14]&0xffffu)!=0x5du))return 0u;
+ }
+ Vertex v[8];float facing=0.0;uint n=project_native(source,v,facing);
+ return n<3u?0u:classify_scene(source,v,n);
+}
+uint scene_before(uint id,bool cached){
+ uint target=data[16+id*64+53],width=data[3]!=0u?data[3]:1920u,height=data[4]!=0u?data[4]:1080u;
+ uint scene=data[2];if(scene==0xffffffffu)scene=previous[width*height*2u+(data[6]!=0u?target/512u:0u)];
+ for(uint q=0;q<=id;q++){
+  uint source=16+q*64;
+  // Command metadata: the stream records a scene reset before this draw.
+  // Full-target clears below also reset persistent scene state.
+  if((data[source+63]&1u)!=0u&&data[source+53]==target)scene=0u;
+  if(q==id)return scene;
+  if(data[source+56]==1u){if((data[source+62]&1u)!=0u&&data[source+58]>=204800u&&data[source+57]<=target&&data[source+57]+data[source+58]>=target+204800u)scene=0u;continue;}
+  if(data[source+53]!=target)continue;
+#if ZEUS_SCENE_CACHE
+  uint change=cached?scene_changes[q]:classify_command(source);
+#else
+  uint change=classify_command(source);
+#endif
+  if(change==1u||(change==3u&&(scene&2u)==0u))scene=1u;else if(change==4u&&scene!=1u)scene=6u;else if(change==2u&&scene!=1u&&scene!=6u)scene=2u;
+ }
+ return scene;
+}
+void geometry_main(uint id,bool cached){
+ if(id>=data[0])return;
+ uint source=16+id*64,destination=id*256;
+ if(destination+256>output_words)return;
+ for(uint i=0;i<256;i++)result[destination+i]=0;
+ result[destination+52]=data[source+48];result[destination+53]=data[source+49];result[destination+54]=data[source+50];
+ result[destination+55]=data[source+46];result[destination+56]=data[source+47];result[destination+57]=data[source+45];result[destination+58]=data[source+14];
+ result[destination+61]=data[3]!=0u?data[3]:(data[1]!=0?1920u:512u);result[destination+62]=data[4]!=0u?data[4]:(data[1]!=0?1080u:400u);
+ if(data[source+56]==1u){
+  uint address=data[source+57],end=address+data[source+58],first=address/512u,last=(end-1u)/512u;
+  uint left=first==last?address%512u:0u,right=first==last?(end-1u)%512u+1u:512u;
+  uint y0=first,y1=last+1u,x0=left,x1=right;
+  if(data[1]!=0u){uint w=presentation_width(),h=presentation_height(),side=w/8u,legacy=w*3u/4u;y0=first*h/400u;y1=(last+1u)*h/400u;x0=left==0u&&right==512u?0u:side+left*legacy/512u;x1=left==0u&&right==512u?w:side+right*legacy/512u;
+   uint target=data[source+53],origin=target/512u;
+   uint scene=data[1]==2u?scene_before(id,cached):data[source+55];
+   if(data[source+62]!=0u&&data[source+61]==3u&&left==0u&&right==512u&&(scene&2u)!=0u&&first>=origin&&last<origin+400u){
+    int base=int(origin*h/400u),top=base+int((first-origin)*h*4u/1200u)-int(h/3u),bottom=base+int((last+1u-origin)*h*4u/1200u)-int(h/3u);
+    y0=uint(max(base,min(int(y0),top)));y1=uint(min(base+int(h),max(int(y1),bottom)));
+   }
+  }
+  store_float(destination+88,float(x0));store_float(destination+89,float(x1));store_float(destination+90,float(y0));store_float(destination+91,float(y1));
+  note_bounds(float(y0),float(y1),result[destination+62]);return;
+ }
+ uint initial_scene=data[1]==2u?scene_before(id,cached):data[source+55];result[destination+63]=initial_scene;
+ if(data[source+20]>30){result[destination+3]=1;return;}
+ Vertex clipped[8];precise float facing=0.0;uint count=project_native(source,clipped,facing);
+ if(count<3)return;
+ uint descriptor=data[source+14];
+ bool invisible=invisible_material(source);
+ if(data[1]!=0&&invisible)return;
+ ivec4 clip=ivec4(int(data[source+37]),int(data[source+38]),int(data[source+39]),int(data[source+40]));
+ if(data[1]!=0){bool hud=false;uint final_scene=initial_scene;presentation(clipped,count,source,initial_scene,clip,hud,final_scene);result[destination+60]=hud?1u:0u;result[destination+63]=final_scene;}
+ // Native targets are row aligned (raw command layout has yScale == 0).
+ // Keep interpolation in the reference's local coordinates. Translating the
+ // vertices by a framebuffer page changes Float32 plane coefficients.
+ else result[destination+59]=data[source+53]/512u;
+ result[destination]=count;result[destination+1]=count-2;store_float(destination+2,facing);
+ for(uint i=0;i<count;i++){
+  store_float(destination+4+i*6,clipped[i].xy.x);store_float(destination+5+i*6,clipped[i].xy.y);
+  for(uint p=0;p<4;p++)store_float(destination+6+i*6+p,clipped[i].p[p]);
+ }
+ precise vec2 lo=clipped[0].xy,hi=lo;
+ for(uint i=1;i<count;i++){lo=min(lo,clipped[i].xy);hi=max(hi,clipped[i].xy);}
+ float target_y=float(result[destination+59]);
+ store_float(destination+88,lo.x);store_float(destination+89,hi.x);store_float(destination+90,lo.y+target_y);store_float(destination+91,hi.y+target_y);
+ // First-triangle words24..27 carry bounds; word28 is otherwise unused.
+ result[destination+92]=corrupt_floor_overlay(source)?1u:0u;
+ note_bounds(max(lo.y,float(clip.z))+target_y,min(hi.y,float(clip.w))+target_y,result[destination+62]);
+ if(invisible)return;
+ for(uint i=2;i<count;i++)setup_triangle(clipped[0],clipped[i-1],clipped[i],clip,destination+64+(i-2)*32);
+}
+void binning_main(uint id){
+ if(id>=data[0]||(data[8]&1u)==0u)return;
+ uint source=16u+id*64u,base=id*256u;
+ if(data[source+56]!=1u&&result[base]==0u)return;
+ uint width=result[base+61u],height=result[base+62u],columns=width/64u,rows=(height+15u)/16u;
+ uint bins=data[0]*256u+16u;
+ if(columns==0u||output_words<bins+columns*rows*8u)return;
+ vec2 lo=vec2(uintBitsToFloat(result[base+88u]),uintBitsToFloat(result[base+90u]))-1.0;
+ vec2 hi=vec2(uintBitsToFloat(result[base+89u]),uintBitsToFloat(result[base+91u]))+1.0;
+ if(any(isnan(lo))||any(isnan(hi))||hi.x<0.0||hi.y<0.0||lo.x>=float(width)||lo.y>=float(height))return;
+ ivec2 first=ivec2(floor(max(lo,vec2(0.0))/vec2(64.0,16.0)));
+ ivec2 last=ivec2(floor(min(hi,vec2(width-1u,height-1u))/vec2(64.0,16.0)));
+ for(int y=first.y;y<=last.y;++y)for(int x=first.x;x<=last.x;++x){
+  uint tile=uint(y)*columns+uint(x);
+  atomicOr(result[bins+tile*8u+id/32u],1u<<(id%32u));
+ }
+}
+void main(){
+ // Classification emits metadata only. The separate summary surface retains
+ // it across packet boundaries before any HD UI quad is projected.
+ if(data[10]==0x5549434cu){uint i=gl_GlobalInvocationID.x;if(i<data[0]&&i<output_words){uint source=16u+i*64u;result[i]=data[source+56]==0u?classify_command(source):0u;}return;}
+#if ZEUS_SCENE_CACHE
+ bool cached=data[1]==2u&&data[0]<=256u;
+ if(cached){
+  // Every lane reaches the barrier, including lanes beyond the packet count.
+  // Each workgroup caches the packet independently, retaining draw parallelism.
+  for(uint q=gl_LocalInvocationID.x;q<data[0];q+=64u)scene_changes[q]=classify_command(16u+q*64u);
+  barrier();
+ }
+ uint id=gl_GlobalInvocationID.x;geometry_main(id,cached);binning_main(id);
+#else
+ uint id=gl_GlobalInvocationID.x;geometry_main(id,false);binning_main(id);
+#endif
+}

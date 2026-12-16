@@ -1,0 +1,13 @@
+{
+  "game": "crusnexo",
+  "revision": "2.4",
+  "freeplay": true,
+  "freeplay_timekeeper_offset": 115,
+  "freeplay_value": 1,
+  "configuration_method": "Game operator menu: Adjustment Menu > FREE PLAY > ON; accepted with Test button; no hand-edited settings/checksums",
+  "sha256": {
+    "m48t35": "a623dce721118ae4165e66f2694d8c9d790ae58fd5bea24d16b422d2614f0063",
+    "nvram": "5a8ac401cb4fb3ae29bc0b2529fde2bc45528262e3125734e1ad145215e38f39",
+    "ioasic": "3d6876a0146de8576eb2395a858de1213d1b92c65b779df3a331cfd5a4584546"
+  }
+}

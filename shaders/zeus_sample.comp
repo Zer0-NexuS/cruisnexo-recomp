@@ -1,0 +1,14 @@
+// license:BSD-3-Clause
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uint pixels[];};
+layout(push_constant) uniform Count {uint count;};
+#include "zeus_sampling.glsl"
+void main(){
+ uint index=gl_GlobalInvocationID.x;if(index>=count)return;
+ uint query=data[2]+index*3;uint background=data[11];
+ if(data[query+2]==0){pixels[index]=background;return;}
+ uint color;sample_material(0,int(data[query]),int(data[query+1]),background,color);pixels[index]=color;
+}

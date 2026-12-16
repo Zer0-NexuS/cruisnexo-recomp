@@ -1,0 +1,171 @@
+// Experimental textured/depth rasterization directly from GPU-generated geometry.
+// No CPU-produced projected vertices, gradients, spans or pixel data are inputs.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) buffer Output {uint pixels[];};
+layout(set=0,binding=2,std430) readonly buffer RawInput {uint raw[];};
+layout(push_constant) uniform Count {uint count;};
+#define ZEUS_RAW_WORD(index) raw[index]
+#include "zeus_wave_resources.glsl"
+#include "zeus_presentation_size.glsl"
+#include "zeus_float_prefix.glsl"
+uint material_word(uint material,uint index){
+ uint base=16+material*64,descriptor=raw[base+14],mode=descriptor&0xffff;
+ bool solid=(mode&0xc00)==0xc00,keyed=(mode&0x180)!=0,embedded=!solid&&(mode&0x83)==0x82;
+ uint sampler_mode=solid?5u:((mode&3)==0?0u:(mode&3)==1?1u:(mode&3)==2?(embedded?3u:4u):2u);
+ uint alu=raw[base+45],src=(alu&255)==4?256:min(raw[base+46],256u),dst=min(raw[base+47],256u);
+ bool mix=(alu&0x02ff00)==0x020200&&(src!=256||dst!=0);
+ if(index==0)return raw[base+51];if(index==1)return raw[base+52];
+ if(index==3){uint width=32u<<((mode>>2)&3);return !solid&&(mode&3)==0?width/2:width;}if(index==4)return sampler_mode;
+ if(index==5)return !solid&&sampler_mode!=3&&sampler_mode!=4&&keyed?1u:0u;
+ if(index==6)return data[material*256+60]; // GPU-derived HD screen-space coverage flag.
+ if(index==7)return src;if(index==8)return dst;if(index==9)return embedded||(sampler_mode!=4&&mix)?1u:0u;
+ if(index==10){uint c=raw[base+48];return ((c&0x7c00)<<9)|((c&0x3e0)<<6)|((c&0x1f)<<3);}
+ return 0;
+}
+#define ZEUS_MATERIAL_WORD(material,index) material_word(material,index)
+uint texture_word(uint material,uint index){
+ return wave_resource_word(16u+material*64u,index);
+}
+#define ZEUS_TEXTURE_WORD(material,index) texture_word(material,index)
+#include "zeus_floor_gray.glsl"
+uint palette_color(uint material,uint index){
+ if(data[material*256u+92u]!=0u)return original_gray_floor_color(index);
+ uint source=16u+material*64u,base=raw[source+52];
+ if((raw[source+13]&1u)==0u)return raw[base+index];
+ uint color=raw[base+index*2u],format=raw[base+index*2u+1u];
+ return format==1u?((color&0x7c00u)<<9)|((color&0x3e0u)<<6)|((color&0x1fu)<<3):color;
+}
+#define ZEUS_PALETTE_WORD(material,index) palette_color(material,index)
+#include "zeus_sampling.glsl"
+int rounded(float value){
+ if(value>=2147483648.0)return 2147483647;
+ precise float integral=floor(value);
+ if(integral< -2147483648.0)return (-2147483647-1);
+ return int(integral)+(value-integral>0.5?1:0);
+}
+// A workgroup owns 64 adjacent pixels on one row. Its first invocation computes
+// coverage and the exact sequential Float32 interpolation prefix once. Lanes
+// continue from that shared seed, preserving the reference addition order.
+shared int row_left,row_right,row_z;
+shared vec3 row_uv;
+shared uint row_active;
+void main(){
+ uint group=gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x;
+ uint logical_first=group*64u,lane=gl_LocalInvocationID.x;
+ uint width=data[61],height=data[62],size=width*height,first_row=0u,last_row=height;
+ if((raw[7]&1u)!=0u){uint minimum=data[raw[0]*256u],reverse=data[raw[0]*256u+1u];if(minimum<=height&&reverse<=height){first_row=minimum;last_row=height-reverse;}else last_row=0u;}
+ uint active_pixels=(last_row>first_row?last_row-first_row:0u)*width;
+ uint first=logical_first+first_row*width,pixel=first+lane,logical_pixel=logical_first+lane;
+ // Both supported targets (512 and 1920) have complete row-aligned groups.
+ // Every exit/skip before a barrier must be uniform across the workgroup.
+ if(logical_first>=max(active_pixels,raw[6])||size*2>count||width%64u!=0u)return;
+ bool active_group=logical_first<active_pixels;
+ uint color=0u;int depth=0xffffff;
+ if(active_group&&(raw[5]&1u)!=0u){color=pixels[pixel];depth=int(pixels[size+pixel]);}
+ uint x=pixel%width,y=pixel/width,group_x=first%width;
+ if(active_group){
+ bool binned=(raw[8]&1u)!=0u;
+ uint bin=raw[0]*256u+16u+((y/16u)*(width/64u)+group_x/64u)*8u,mask=0u,word=0u;
+ for(uint order=0u;order<raw[0];order++){
+  uint q=order;
+  if(binned){
+   while(mask==0u&&word<8u){mask=data[bin+word];++word;}
+   if(mask==0u)break;
+   q=(word-1u)*32u+uint(findLSB(mask));mask&=mask-1u;
+  }
+  uint command=16u+q*64u;
+  uint base=q*256;
+  if(raw[command+56]!=1u&&data[base]==0u)continue;
+  if(float(group_x+63u)+1.0<uintBitsToFloat(data[base+88])||float(group_x)>uintBitsToFloat(data[base+89])+1.0||float(y)+1.0<uintBitsToFloat(data[base+90])||float(y)>uintBitsToFloat(data[base+91])+1.0)continue;
+  if(raw[command+56]==1u){
+   uint address=raw[command+57],length=raw[command+58],channels=raw[command+61];bool covered=false;
+   if(raw[1]==0u)covered=pixel>=address&&pixel<address+length;
+   else if((raw[command+62]&1u)!=0u&&address%512u==0u&&length%512u==0u){
+    // Geometry owns the precise clear rectangle, including expanded race
+    // coverage after camera zoom. Reconstructing native rows here would
+    // reject the newly included pixels and leave their old depth in place.
+    covered=float(x)>=uintBitsToFloat(data[base+88])&&float(x)<uintBitsToFloat(data[base+89])&&float(y)>=uintBitsToFloat(data[base+90])&&float(y)<uintBitsToFloat(data[base+91]);
+   }else{
+    uint frame_height=presentation_height(),side=width/8u,legacy=width*3u/4u;
+    uint ny=((y+1u)*400u-1u)/frame_height,begin_y=address/512u,end_y=(address+length-1u)/512u;
+    if(ny>=begin_y&&ny<=end_y){
+     uint left=ny==begin_y?address%512u:0u,right=ny==end_y?(address+length-1u)%512u+1u:512u;
+     covered=(raw[command+62]&1u)!=0u&&left==0u&&right==512u?true:x>=side+left*legacy/512u&&x<side+right*legacy/512u;
+    }
+   }
+   if(covered){if((channels&1u)!=0u)color=raw[command+59];if((channels&2u)!=0u)depth=int(raw[command+60]);}
+   continue;
+  }
+ uint source=0;
+ int local_y=int(y)-int(data[base+59]);
+ uint control=data[base+53],alu=data[base+57];int floor_z=int(data[base+54]<<8)>>8;
+ bool decal=control==0x4062&&floor_z>0;int tolerance=decal?floor_z:0;
+ bool depth_test=decal||(control&0x20)==0,depth_write=!decal&&(control&0x1000)==0;
+ bool depth_clear=(control&0xc00)!=0,blend=(alu&0x02ff00)==0x020200;
+ uint src_alpha=(alu&255)==4?256:min(data[base+55],256u),dst_alpha=min(data[base+56],256u);
+ for(uint triangle=0;triangle<data[base+1];triangle++){
+  uint t=base+64+triangle*32;
+  if(data[t+4]==0||local_y<int(data[t])||local_y>=int(data[t+1]))continue;
+  if(lane==0u){
+  precise float fy=float(local_y)+0.5;
+  precise float x1=uintBitsToFloat(data[t+5]),y1=uintBitsToFloat(data[t+6]);
+  precise float x2=uintBitsToFloat(data[t+7]),y2=uintBitsToFloat(data[t+8]);
+  precise float edge1=x1+(fy-y1)*uintBitsToFloat(data[t+10]);
+  precise float edge2=fy<y2?x1+(fy-y1)*uintBitsToFloat(data[t+9]):x2+(fy-y2)*uintBitsToFloat(data[t+11]);
+  int a=rounded(edge1),b=rounded(edge2),left=max(min(a,b),int(data[t+2])),right=min(max(a,b),int(data[t+3]));
+  row_left=left;row_right=right;row_active=uint(int(group_x+63u)>=left&&int(group_x)<right);
+  if(row_active!=0u){
+  precise float fx=float(left)+0.5;
+  precise float z0=uintBitsToFloat(data[t+12])+fx*uintBitsToFloat(data[t+13])+fy*uintBitsToFloat(data[t+14]);
+  row_z=max(int(z0),(-2147483647-1)+tolerance)-tolerance;
+  row_uv=vec3(0.0);
+  if(material_word(q,4)!=5u){
+  precise float upz=uintBitsToFloat(data[t+15])+fx*uintBitsToFloat(data[t+16])+fy*uintBitsToFloat(data[t+17]);
+  precise float vpz=uintBitsToFloat(data[t+18])+fx*uintBitsToFloat(data[t+19])+fy*uintBitsToFloat(data[t+20]);
+  precise float ooz=uintBitsToFloat(data[t+21])+fx*uintBitsToFloat(data[t+22])+fy*uintBitsToFloat(data[t+23]);
+  precise float du=uintBitsToFloat(data[t+16]),dv=uintBitsToFloat(data[t+19]),dq=uintBitsToFloat(data[t+22]);
+  uint prefix=uint(max(int(group_x)-left,0));
+  upz=zeus_add_prefix(upz,du,prefix);vpz=zeus_add_prefix(vpz,dv,prefix);ooz=zeus_add_prefix(ooz,dq,prefix);
+  row_uv=vec3(upz,vpz,ooz);
+  }
+  }
+  }
+  barrier();
+  if(row_active!=0u&&int(x)>=row_left&&int(x)<row_right){
+  int curz=row_z+int(uintBitsToFloat(data[t+13]))*(int(x)-row_left);
+  int z=depth_clear?0xffffff-tolerance:max(curz,max(floor_z,0)-tolerance);
+  if(!depth_test||z<=depth){
+  int u=0,v=0;
+  if(material_word(q,4)!=5u){
+  precise float upz=row_uv.x,vpz=row_uv.y,ooz=row_uv.z;
+  precise float du=uintBitsToFloat(data[t+16]),dv=uintBitsToFloat(data[t+19]),dq=uintBitsToFloat(data[t+22]);
+  uint prefix=uint(int(x)-max(row_left,int(group_x)));
+  upz=zeus_add_prefix(upz,du,prefix);vpz=zeus_add_prefix(vpz,dv,prefix);ooz=zeus_add_prefix(ooz,dq,prefix);
+  precise float inverse=1.0/ooz,tu=upz*inverse,tv=vpz*inverse;
+  u=int(tu);v=int(tv);
+  }
+  if(sample_material(q,u,v,color,source)){
+   color=source;if(depth_write&&material_word(q,4)!=4)depth=z;
+  }
+  }
+  }
+  barrier();
+ }
+ }
+ pixels[pixel]=color;pixels[size+pixel]=uint(depth);
+ }
+ if(raw[6]!=0u){
+  if(logical_pixel<raw[6]&&count>=size*2+raw[6]){
+   uint scene=(raw[5]&1u)!=0u?pixels[size*2+logical_pixel]:raw[2],target=logical_pixel*512u;
+   for(uint q=0u;q<raw[0];q++){
+    uint source=16u+q*64u;
+    if(raw[source+56]==1u){if((raw[source+62]&1u)!=0u&&raw[source+58]>=204800u&&raw[source+57]<=target&&raw[source+57]+raw[source+58]>=target+204800u)scene=0u;}
+    else if(raw[source+53]==target)scene=data[q*256u+63u];
+   }
+   pixels[size*2+logical_pixel]=scene;
+  }
+ }else if(pixel==0u&&count>=size*2+16u){for(uint i=0u;i<16u;i++)pixels[size*2+i]=0u;pixels[size*2]=data[(raw[0]-1u)*256u+63u];pixels[size*2+1u]=raw[0];}
+}

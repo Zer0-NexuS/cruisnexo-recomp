@@ -1,0 +1,31 @@
+{
+  "build_id": "VULKAN-NATIVE-D36-20261216",
+  "windows_rebuild_dependencies": [
+    {
+      "file_name": "Cruisn_Exotica_Network_Development_SDK.zip",
+      "library_file_id": "libfile_abea8378f4388191bf0492726d19b045",
+      "bytes": 4050978,
+      "sha256": "62247b0c92c776922b298b3e937f9f1647f62bbae9b2642de117787fa9534892"
+    },
+    {
+      "file_name": "Cruisn_Exotica_Patched_SDL_SDK.zip",
+      "library_file_id": "libfile_2b140bde15a08191ad48455233be8bb6",
+      "bytes": 8274844,
+      "sha256": "352ff33d68acdf4091abbd5fa3be862b29940957efb9b5ec0e36322dbdd838e7"
+    }
+  ],
+  "active_development_cache_parts": [
+    {
+      "name": "Cruisn_Exotica_Active_Development_Cache.tar.xz.part01",
+      "bytes": 419430400,
+      "sha256": "d499500d3a06d4d7f80cf198a585399dfbea3f29b5624219805f2eb7bb788014"
+    },
+    {
+      "name": "Cruisn_Exotica_Active_Development_Cache.tar.xz.part02",
+      "bytes": 72871428,
+      "sha256": "8f4a9ffa56100a61c47667c8fe43fa65d8ea607345f91a1ecc542f11c7d8ccbb"
+    }
+  ],
+  "instructions": "Verify all dependency bytes before extraction. Use only the patched SDL SDK from the listed file and build with an empty release directory.",
+  "compiled_game_objects_needed": false
+}

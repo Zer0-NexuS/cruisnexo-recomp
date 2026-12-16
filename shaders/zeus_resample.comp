@@ -1,0 +1,21 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Parameters {uint p[];};
+layout(set=0,binding=1,std430) buffer Destination {uint output_words[];};
+layout(set=0,binding=2,std430) readonly buffer Previous {uint previous[];};
+layout(push_constant) uniform Count {uint count;};
+void main(){
+ uint id=gl_GlobalInvocationID.x,stride=gl_NumWorkGroups.x*64u;
+ uint old_size=p[0]*p[2],new_size=p[3]*p[5];
+ for(uint pixel=id;pixel<new_size;pixel+=stride){
+  uint x=pixel%p[3],y=pixel/p[3];
+  bool centered=p[7]==1u;uint side=p[3]/8u,legacy=p[3]*3u/4u;
+  if(centered&&(x<side||x>=side+legacy)){output_words[pixel]=0u;output_words[new_size+pixel]=0u;continue;}
+  uint sx=centered?min(((2u*(x-side)+1u)*p[0])/(2u*legacy),p[0]-1u):min(((2u*x+1u)*p[0])/(2u*p[3]),p[0]-1u);
+  uint sy=min(((2u*y+1u)*p[1])/(2u*p[4]),p[2]-1u);
+  uint source=sy*p[0]+sx;
+  output_words[pixel]=previous[source];
+  output_words[new_size+pixel]=previous[old_size+source];
+ }
+ if(id<p[6])output_words[new_size*2u+id]=previous[old_size*2u+id];
+}

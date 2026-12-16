@@ -1,0 +1,13 @@
+// GPU-only work sizing after geometry has reduced the affected row bounds.
+#version 450
+layout(local_size_x=1) in;
+layout(set=0,binding=0,std430) buffer Geometry {uint geometry[];};
+layout(set=0,binding=2,std430) readonly buffer Raw {uint raw[];};
+void main(){
+ uint width=geometry[61],height=geometry[62],rows=height;
+ if((raw[7]&1u)!=0u){uint first=geometry[raw[0]*256u],reverse=geometry[raw[0]*256u+1u];rows=first<=height&&reverse<=height&&first+reverse<=height?height-first-reverse:0u;}
+ uint groups=max((max(rows*width,raw[6])+63u)/64u,1u);
+ // Vulkan 1.1 guarantees at least 65535 groups in X and Y.
+ uint x=min(groups,65535u),base=raw[0]*256u+2u;
+ geometry[base]=x;geometry[base+1u]=(groups+x-1u)/x;geometry[base+2u]=1u;
+}

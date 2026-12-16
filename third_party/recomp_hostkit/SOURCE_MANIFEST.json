@@ -1,0 +1,23 @@
+{
+  "source": "Original supplied RecompHostKit cache",
+  "components": "Menu, SDL3/input/presentation and crypto/UDP/relay transport. Game/demo/rollback omitted; native cabinet packet adapter is project-owned.",
+  "sha256": {
+    "LICENSE": "8882946c164123c923fe5e91d5d5a18bbc8f8b506a6990085a513692ed4afc47",
+    "include/recomp_hostkit/menu.hpp": "62e93d8c48770d9543b5390b00177b5b7d0670f1b0e5f159de0074a524d859e4",
+    "include/recomp_hostkit/input.hpp": "f6db4b5607ab7c1c6d6cf819fb48677092628d873ccf86e962958be412210623",
+    "include/recomp_hostkit/overlay_sdl.hpp": "ccb8d0fab2bec8a6fa920a90740599021c2d95f260649a86caa748834c0fbdcd",
+    "include/recomp_hostkit/viewport.hpp": "10b6961d78d3e84680687aa6ce7f958601b81f337ce8ed357a9365ccf958f966",
+    "src/menu.cpp": "ec3de5a595d624e7b192be5d620068a11947a0c4cc9eb75d1fe373031bce8cbb",
+    "src/input.cpp": "c980459e2df2664327aa826a59cb84b6d335d9fcac009f2b4592409634e5d5bd",
+    "src/overlay_sdl.cpp": "7ac574265f3ff3ebc26da61feb73fa17fcfc422b30f00ac96b076537455050b0",
+    "assets/menu_fonts.inc": "5c33eb9d33ad97a8f07f6649f702521aca58a45b9256c51d009efd321afa46d5"
+  },
+  "local_changes": {
+    "purpose": "Expose caller-controlled menu headings and guard a pre-existing NOMINMAX definition on Windows. Original source hashes retained above.",
+    "sha256": {
+      "include/recomp_hostkit/menu.hpp": "77db22debe1fa35dbc784eae20a6072c952dec093f25d2615b9c5b649b327be2",
+      "src/menu.cpp": "e948906c64f562481848326218de76f715424185c3c65f5f6ba8aa98235e49fd",
+      "src/input.cpp": "9be73eb0a5e6bea476898ac944715de180c737be9e85b7a7259fae8598c30d72"
+    }
+  }
+}

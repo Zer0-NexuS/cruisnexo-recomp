@@ -1,0 +1,19 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Parameters {uint width;uint height;uint source_y;};
+layout(set=0,binding=1,std430) writeonly buffer Visible {uint pixels[];};
+layout(set=0,binding=2,std430) readonly buffer Resident {uint source[];};
+layout(push_constant) uniform Count {uint count;};
+void main(){
+ uint i=gl_GlobalInvocationID.x;if(i>=count)return;
+ uint x=i%width,y=i/width,c=source[(y+source_y)*width+x];
+ // Stable GPU-only scanlines, RGB aperture mask and a mild edge falloff.
+ // Applied only to the game image; native UI text remains clear.
+ uint scan=((y*800u/height)&1u)!=0u?205u:255u;
+ int dx=int(x*2u)-int(width),dy=int(y*2u)-int(height);
+ uint shade=255u-uint(dx*dx+dy*dy)*28u/(width*width+height*height);
+ uvec3 rgb=uvec3((c>>16u)&255u,(c>>8u)&255u,c&255u);
+ uvec3 mask=uvec3(240u);mask[x%3u]=255u;
+ rgb=rgb*scan/255u;rgb=rgb*mask/255u;rgb=rgb*shade/255u;
+ pixels[i]=0xff000000u|(rgb.r<<16u)|(rgb.g<<8u)|rgb.b;
+}

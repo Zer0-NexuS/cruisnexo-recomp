@@ -1,0 +1,10 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Source {uint input_words[];};
+layout(set=0,binding=1,std430) buffer Destination {uint output_words[];};
+layout(push_constant) uniform Count {uint count;};
+void main(){
+ uint group=gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x;
+ uint index=group*64u+gl_LocalInvocationID.x;
+ if(index<count)output_words[index]=input_words[index];
+}

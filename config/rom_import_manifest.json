@@ -1,0 +1,228 @@
+{
+  "schema": 1,
+  "game": "crusnexo",
+  "revision": "2.4",
+  "regions": [
+    {
+      "name": "dcs",
+      "size": 12582912,
+      "fill": 255,
+      "loads": [
+        {
+          "name": "cruisn_exotica_u2_rev.1.0.u2",
+          "offset": 0,
+          "size": 2097152,
+          "crc32": "d2d54acf",
+          "sha1": "2b4d6fda30af807228bb281335939dfb6df9b530",
+          "interleaved": false,
+          "optional": false,
+          "sha256": "02c5b0688b28803813600a9c3e60ba293a5d9e974a11e31a062178177bbf3399"
+        },
+        {
+          "name": "cruisn_exotica_u2_rev.1.0.u2",
+          "offset": 2097152,
+          "size": 2097152,
+          "crc32": "d2d54acf",
+          "sha1": "2b4d6fda30af807228bb281335939dfb6df9b530",
+          "interleaved": false,
+          "optional": false,
+          "reload": true,
+          "sha256": "02c5b0688b28803813600a9c3e60ba293a5d9e974a11e31a062178177bbf3399"
+        },
+        {
+          "name": "cruisn_exotica_u3_rev.1.0.u3",
+          "offset": 4194304,
+          "size": 4194304,
+          "crc32": "28a3a13d",
+          "sha1": "8d7d641b883df089adefdd144229afef79db9e8a",
+          "interleaved": false,
+          "optional": false,
+          "sha256": "06543fc82019c98829f846f8a8218464c54985c3183f874357d0d8a88df1182f"
+        },
+        {
+          "name": "cruisn_exotica_u4_rev.1.0.u4",
+          "offset": 8388608,
+          "size": 4194304,
+          "crc32": "213f7fd8",
+          "sha1": "8528d524a62bc41a8e3b39f0dbeeba33c862ee27",
+          "interleaved": false,
+          "optional": false,
+          "sha256": "5a1c429bf7a2ae12ace621e608c0455b65cd406f66cee8fd8ad5d729f792e6b9"
+        }
+      ]
+    },
+    {
+      "name": "maindata",
+      "size": 8388608,
+      "fill": 0,
+      "loads": [
+        {
+          "name": "cruisn_exotica_u10_rev_2.4.u10",
+          "offset": 0,
+          "size": 2097152,
+          "crc32": "5e702f7c",
+          "sha1": "98c76fb46b304d4d21656d0505d5e5e99c8335bf",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "5727fb486d2b0b3cffd93dca0b1a751f046c063ace0a7b11420716b8490b5307"
+        },
+        {
+          "name": "cruisn_exotica_u11_rev_2.4.u11",
+          "offset": 2,
+          "size": 2097152,
+          "crc32": "5ecb2cbc",
+          "sha1": "57283167e48ca96579d0712d9fec23a36fa2b496",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "2e3ccba0c6811182b9bf605028d1dde7f6025f590e2c9cc333afce16cd9b6a8d"
+        },
+        {
+          "name": "cruisn_exotica_u12_rev.1.0.u12",
+          "offset": 4194304,
+          "size": 2097152,
+          "crc32": "21f122b2",
+          "sha1": "5473401ec954bf9ab66a8283bd08d17c7960cd29",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "62433911c750095795e63a83605aad0951b9704876613b6dae0d08b38dcad143"
+        },
+        {
+          "name": "cruisn_exotica_u13_rev.1.0.u13",
+          "offset": 4194306,
+          "size": 2097152,
+          "crc32": "cf9d3609",
+          "sha1": "6376891f478185d26370466bef92f0c5304d58d3",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "d309a19321beff3d37a736a1ca4df3311ec5b9c5393010b329466cabc20ff56b"
+        }
+      ]
+    },
+    {
+      "name": "bankeddata",
+      "size": 50331648,
+      "fill": 0,
+      "loads": [
+        {
+          "name": "cruisn_exotica_u14_rev.1.0.u14",
+          "offset": 0,
+          "size": 4194304,
+          "crc32": "84452fc2",
+          "sha1": "06d87263f83ef079e6c5fb9de620e0135040c858",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "04f5e9fca967bfe26b57c17ab77cc503d7e6072ae7f6eea962c52626ae6bf02f"
+        },
+        {
+          "name": "cruisn_exotica_u15_rev.1.0.u15",
+          "offset": 2,
+          "size": 4194304,
+          "crc32": "b6aaebdb",
+          "sha1": "6ede6ea123be6a88d1ff38e90f059c9d1f822d6d",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "d0ad65d2ef11040ec8724124eb5ba510a89e60676f93563cc09f60472a4a7d25"
+        },
+        {
+          "name": "cruisn_exotica_u16_rev.1.0.u16",
+          "offset": 8388608,
+          "size": 4194304,
+          "crc32": "aac6d2a5",
+          "sha1": "6c336520269d593b46b82414d9352a3f16955cc3",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "9bae95453e54bdf711b3001598db41a8c69c71cf93c621825c1aea58b1f13f31"
+        },
+        {
+          "name": "cruisn_exotica_u17_rev.1.0.u17",
+          "offset": 8388610,
+          "size": 4194304,
+          "crc32": "71cf5404",
+          "sha1": "a6eed1a66fb4f4ddd749e4272a2cdb8e3e354029",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "e8cc5f103ed89de10c408c097a246a20dcada0f66511a82b288e7d389fc01f45"
+        },
+        {
+          "name": "cruisn_exotica_u22_rev.1.0.u22",
+          "offset": 16777216,
+          "size": 4194304,
+          "crc32": "ad6dcda7",
+          "sha1": "5c9291753e1659f9adbe7e59fa2d0e030efae5bc",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "f7f2963733f5f44cb01a84d8da132ab286ab014a952f595e3e1fbcb0092bfb16"
+        },
+        {
+          "name": "cruisn_exotica_u23_rev.1.0.u23",
+          "offset": 16777218,
+          "size": 4194304,
+          "crc32": "1f103a68",
+          "sha1": "3b3acc63a461677cd424e75e7211fa6f063a37ef",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "451724c468cb478e87ec10c6700a67ba43f90de4bb0f4cd870799ec4a225eb33"
+        },
+        {
+          "name": "cruisn_exotica_u24_rev.1.0.u24",
+          "offset": 25165824,
+          "size": 4194304,
+          "crc32": "6312feef",
+          "sha1": "4113e4e5d39c99e8131d41a57c973df475b67d18",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "566694d0af01856ed29fa2b76d1f4016e285c4f7701a6892787eeb27353ae78a"
+        },
+        {
+          "name": "cruisn_exotica_u25_rev.1.0.u25",
+          "offset": 25165826,
+          "size": 4194304,
+          "crc32": "b8277b16",
+          "sha1": "1355e87affd78e195906aedc9aed9e230374e2bf",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "3af5d02ed45ac94b3853c395a4721cc57bb188b87a67eea181210b6dac9d0677"
+        },
+        {
+          "name": "cruisn_exotica_u18_rev.1.0.u18",
+          "offset": 33554432,
+          "size": 4194304,
+          "crc32": "06efb00e",
+          "sha1": "fe4968220c854ee65a78323a44787cee394234a3",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "e917c777f72693308daa02ec6f232383a8acc1c3be61ff5e1f0c8abc03510b5d"
+        },
+        {
+          "name": "cruisn_exotica_u19_rev.1.0.u19",
+          "offset": 33554434,
+          "size": 4194304,
+          "crc32": "2e75bf61",
+          "sha1": "196c24814b873dc0e500bb2187ec54e4cae6a139",
+          "interleaved": true,
+          "optional": false,
+          "sha256": "2b548a27c16a76b0f73af36cbe26d712af8032f23d00339335560e104b26abb2"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "dcs": {
+      "bytes": 12582912,
+      "sha256": "b58212225cb270b3aa6c662edfe9da8bff3587ce2d0253f7b4dd39ba7d66593b"
+    },
+    "maindata": {
+      "bytes": 8388608,
+      "sha256": "0ceae1c09e36daab4bd4084a3a0f9c0f8f94ae2bdd18f668f5f7be233fe0f1ba"
+    },
+    "bankeddata": {
+      "bytes": 50331648,
+      "sha256": "c52563cc72334e44dc6fd941161018061b481510113db5e23d6c7c58272ccfb9"
+    },
+    "reset_ram": {
+      "bytes": 1048576,
+      "sha256": "4a94e69b518cb44ce9b66706e5069fa842066e459fd2bd2bc2f3252d95d0bd51"
+    }
+  },
+  "boot_bios_required": false
+}

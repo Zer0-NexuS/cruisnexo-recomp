@@ -1,0 +1,92 @@
+--- a/src/render/vulkan/SDL_render_vulkan.c
++++ b/src/render/vulkan/SDL_render_vulkan.c
+@@ -327,7 +327,8 @@
+     VkPipelineLayout pipelineLayout;
+ 
+     // Vertex buffer data
+-    VULKAN_Buffer vertexBuffers[SDL_VULKAN_NUM_VERTEX_BUFFERS];
++    VULKAN_Buffer *vertexBuffers;
++    uint32_t vertexBufferCount;
+     VULKAN_VertexShaderConstants vertexShaderConstantsData;
+ 
+     // Data for staging/allocating textures
+@@ -588,10 +589,12 @@
+             rendererData->samplers[i] = VK_NULL_HANDLE;
+         }
+     }
+-    for (uint32_t i = 0; i < SDL_arraysize(rendererData->vertexBuffers); i++ ) {
++    for (uint32_t i = 0; i < rendererData->vertexBufferCount; i++ ) {
+         VULKAN_DestroyBuffer(rendererData, &rendererData->vertexBuffers[i]);
+     }
+-    SDL_zeroa(rendererData->vertexBuffers);
++    SDL_free(rendererData->vertexBuffers);
++    rendererData->vertexBuffers = NULL;
++    rendererData->vertexBufferCount = 0;
+     for (uint32_t i = 0; i < VULKAN_RENDERPASS_COUNT; i++) {
+         if (rendererData->renderPasses[i] != VK_NULL_HANDLE) {
+             vkDestroyRenderPass(rendererData->device, rendererData->renderPasses[i], NULL);
+@@ -1981,11 +1984,6 @@
+         return result;
+     }
+ 
+-    // Create default vertex buffers
+-    for (uint32_t i = 0; i < SDL_VULKAN_NUM_VERTEX_BUFFERS; ++i) {
+-        VULKAN_CreateVertexBuffer(rendererData, i, SDL_VULKAN_VERTEX_BUFFER_DEFAULT_SIZE);
+-    }
+-
+     SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
+     SDL_SetPointerProperty(props, SDL_PROP_RENDERER_VULKAN_INSTANCE_POINTER, rendererData->instance);
+     SDL_SetNumberProperty(props, SDL_PROP_RENDERER_VULKAN_SURFACE_NUMBER, (Sint64)rendererData->surface);
+@@ -2091,6 +2089,14 @@
+         SET_ERROR_CODE("vkGetPhysicalDeviceSurfaceCapabilitiesKHR()", result);
+         return result;
+     }
++
++    // Private game runtime: one vertex-buffer set per fenced command-buffer slot.
++    for (uint32_t i = 0; i < rendererData->vertexBufferCount; ++i) {
++        VULKAN_DestroyBuffer(rendererData, &rendererData->vertexBuffers[i]);
++    }
++    SDL_free(rendererData->vertexBuffers);
++    rendererData->vertexBuffers = NULL;
++    rendererData->vertexBufferCount = 0;
+ 
+     // clean up previous swapchain resources
+     if (rendererData->swapchainImageViews) {
+@@ -2360,6 +2366,19 @@
+         rendererData->swapchainImageCount = 0;
+         SET_ERROR_CODE("vkGetSwapchainImagesKHR()", result);
+         return result;
++    }
++
++    rendererData->vertexBufferCount = rendererData->swapchainImageCount * SDL_VULKAN_NUM_VERTEX_BUFFERS;
++    rendererData->vertexBuffers = (VULKAN_Buffer *)SDL_calloc(rendererData->vertexBufferCount, sizeof(VULKAN_Buffer));
++    if (!rendererData->vertexBuffers) {
++        rendererData->vertexBufferCount = 0;
++        return VK_ERROR_OUT_OF_HOST_MEMORY;
++    }
++    for (uint32_t i = 0; i < rendererData->vertexBufferCount; ++i) {
++        result = VULKAN_CreateVertexBuffer(rendererData, i, SDL_VULKAN_VERTEX_BUFFER_DEFAULT_SIZE);
++        if (result != VK_SUCCESS) {
++            return result;
++        }
+     }
+ 
+     // Create VkImageView's for swapchain images
+@@ -3321,7 +3340,7 @@
+                                     const void *vertexData, size_t dataSizeInBytes, VULKAN_DrawStateCache *stateCache)
+ {
+     VULKAN_RenderData *rendererData = (VULKAN_RenderData *)renderer->internal;
+-    const int vbidx = rendererData->currentVertexBuffer;
++    const int vbidx = (int)rendererData->currentCommandBufferIndex * SDL_VULKAN_NUM_VERTEX_BUFFERS + rendererData->currentVertexBuffer;
+     VULKAN_Buffer *vertexBuffer;
+ 
+     if (dataSizeInBytes == 0) {
+@@ -3345,7 +3364,7 @@
+ 
+     stateCache->vertexBuffer = vertexBuffer->buffer;
+ 
+-    rendererData->currentVertexBuffer = vbidx + 1;
++    rendererData->currentVertexBuffer = (vbidx % SDL_VULKAN_NUM_VERTEX_BUFFERS) + 1;
+     if (rendererData->currentVertexBuffer >= SDL_VULKAN_NUM_VERTEX_BUFFERS) {
+         rendererData->currentVertexBuffer = 0;
+         rendererData->issueBatch = true;

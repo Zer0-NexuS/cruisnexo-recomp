@@ -1,0 +1,22 @@
+{
+  "archive": "Cruisn_Exotica_Active_Development_Cache.tar.xz",
+  "bytes": 492301828,
+  "sha256": "eb89221bdd7e63727a2da191db84d2c4647035e7424785019a8fc7b553261479",
+  "parts": [
+    {
+      "name": "Cruisn_Exotica_Active_Development_Cache.tar.xz.part01",
+      "bytes": 419430400,
+      "sha256": "d499500d3a06d4d7f80cf198a585399dfbea3f29b5624219805f2eb7bb788014"
+    },
+    {
+      "name": "Cruisn_Exotica_Active_Development_Cache.tar.xz.part02",
+      "bytes": 72871428,
+      "sha256": "8f4a9ffa56100a61c47667c8fe43fa65d8ea607345f91a1ecc542f11c7d8ccbb"
+    }
+  ],
+  "source_files": 47899,
+  "unique_blobs": 44444,
+  "logical_bytes": 2679771539,
+  "unique_bytes": 2315420833,
+  "every_blob_verified": true
+}

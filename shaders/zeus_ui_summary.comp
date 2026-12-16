@@ -1,0 +1,18 @@
+// GPU-only classification of complete render-target generations across batches.
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Classification {uint changes[];};
+layout(set=0,binding=1,std430) buffer Summary {uint flags[];};
+layout(set=0,binding=2,std430) readonly buffer RawInput {uint raw[];};
+layout(push_constant) uniform Count {uint count;};
+void main(){
+ uint row=gl_GlobalInvocationID.x;if(row>=2048u)return;uint target=row*512u;
+ uint value=raw[14]!=0u?flags[row]:0u;
+ for(uint i=0u;i<raw[0];++i){uint s=16u+i*64u;
+  if((raw[s+63]&1u)!=0u&&raw[s+53]==target)value=0u;
+  if(raw[s+56]==1u){if((raw[s+62]&1u)!=0u&&raw[s+58]>=204800u&&raw[s+57]<=target&&raw[s+57]+raw[s+58]>=target+204800u)value=0u;continue;}
+  if(raw[s+53]!=target)continue;
+  uint c=changes[i];if(c==1u)value|=1u;else if(c==2u)value|=2u;else if(c==3u)value|=8u;else if(c==4u)value|=4u;
+ }
+ flags[row]=value;flags[row+2048u]=0u;
+}

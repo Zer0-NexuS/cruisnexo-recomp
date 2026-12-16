@@ -1,0 +1,47 @@
+// Experimental solid/depth rasterization directly from GPU-generated geometry.
+// No CPU-produced projected vertices, gradients, spans or pixel data are inputs.
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) buffer Output {uint pixels[];};
+layout(push_constant) uniform Count {uint count;};
+int rounded(float value){
+ if(value>=2147483648.0)return 2147483647;
+ precise float integral=floor(value);
+ if(integral< -2147483648.0)return (-2147483647-1);
+ return int(integral)+(value-integral>0.5?1:0);
+}
+uint scale_color(uint c,uint factor){uint outc=0;for(uint i=0;i<4;i++)outc|=((((c>>(i*8))&255)*factor)>>8)<<(i*8);return outc;}
+uint add_color(uint a,uint b){uint outc=0;for(uint i=0;i<4;i++)outc|=min(((a>>(i*8))&255)+((b>>(i*8))&255),255u)<<(i*8);return outc;}
+void main(){
+ uint pixel=gl_GlobalInvocationID.x,width=data[61],height=data[62],size=width*height;
+ if(pixel>=size||size*2!=count)return;
+ uint color=0;int depth=0xffffff;
+ uint x=pixel%width,y=pixel/width;
+ uint raw=data[52],source=((raw&0x7c00)<<9)|((raw&0x3e0)<<6)|((raw&0x1f)<<3);
+ uint control=data[53],alu=data[57];int floor_z=int(data[54]<<8)>>8;
+ bool decal=control==0x4062&&floor_z>0;int tolerance=decal?floor_z:0;
+ bool depth_test=decal||(control&0x20)==0,depth_write=!decal&&(control&0x1000)==0;
+ bool depth_clear=(control&0xc00)!=0,blend=(alu&0x02ff00)==0x020200;
+ uint src_alpha=(alu&255)==4?256:min(data[55],256u),dst_alpha=min(data[56],256u);
+ for(uint triangle=0;triangle<data[1];triangle++){
+  uint t=64+triangle*32;
+  if(data[t+4]==0||int(y)<int(data[t])||int(y)>=int(data[t+1]))continue;
+  precise float fy=float(y)+0.5;
+  precise float x1=uintBitsToFloat(data[t+5]),y1=uintBitsToFloat(data[t+6]);
+  precise float x2=uintBitsToFloat(data[t+7]),y2=uintBitsToFloat(data[t+8]);
+  precise float edge1=x1+(fy-y1)*uintBitsToFloat(data[t+10]);
+  precise float edge2=fy<y2?x1+(fy-y1)*uintBitsToFloat(data[t+9]):x2+(fy-y2)*uintBitsToFloat(data[t+11]);
+  int a=rounded(edge1),b=rounded(edge2),left=max(min(a,b),int(data[t+2])),right=min(max(a,b),int(data[t+3]));
+  if(int(x)<left||int(x)>=right)continue;
+  precise float fx=float(left)+0.5;
+  precise float z0=uintBitsToFloat(data[t+12])+fx*uintBitsToFloat(data[t+13])+fy*uintBitsToFloat(data[t+14]);
+  int curz=max(int(z0),(-2147483647-1)+tolerance)-tolerance;
+  curz+=int(uintBitsToFloat(data[t+13]))*(int(x)-left);
+  int z=depth_clear?0xffffff-tolerance:max(curz,max(floor_z,0)-tolerance);
+  if(depth_test&&z>depth)continue;
+  color=blend?add_color(scale_color(source,src_alpha),scale_color(color,dst_alpha)):source;
+  if(depth_write)depth=z;
+ }
+ pixels[pixel]=color;pixels[size+pixel]=uint(depth);
+}

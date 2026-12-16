@@ -1,0 +1,62 @@
+services:
+  lobby:
+    build:
+      context: ..
+      dockerfile: hosting/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      HOST: 0.0.0.0
+      PORT: 34280
+      UDP_PORT: 29870
+      PUBLIC_IPV4: ${PUBLIC_IPV4:?Run setup.sh first}
+      TRUST_PROXY: 1
+      LEADERBOARD_PATH: /var/lib/cruisn/results.jsonl
+    ports:
+      - "29870:29870/udp"
+    expose:
+      - "34280"
+    volumes:
+      - standings:/var/lib/cruisn
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "bun", "-e", "const r=await fetch('http://127.0.0.1:34280/health'); if(!r.ok)process.exit(1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 1m
+        max-file: "2"
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      LOBBY_DOMAIN: ${LOBBY_DOMAIN:?Run setup.sh first}
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    depends_on:
+      - lobby
+    mem_limit: 256m
+    pids_limit: 64
+    logging:
+      driver: local
+      options:
+        max-size: 1m
+        max-file: "2"
+volumes:
+  standings:
+  certificates:
+  caddy_config:
