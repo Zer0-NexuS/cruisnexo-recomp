@@ -1,5 +1,7 @@
 # Cruis'n Exotica D36
 
+<img width="820" height="461" alt="Native_1080p_16by9_Vegas" src="https://github.com/user-attachments/assets/b0d7c0a3-960f-4e76-908b-3b2d6403ac5b" />
+
 Run **cruisn_vulkan_native_d36.exe** from the extracted master Windows ZIP.
 Select your supported Cruis'n Exotica 2.4 ROM ZIP when prompted. Both PCs need
 the same version for online play. See **ONLINE_PLAY.md** for the lobby flow.
